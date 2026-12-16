@@ -60,6 +60,7 @@ function makeInstallInfoApp({ cliPath, port, env = {}, sidecarEnv = {}, dataDir 
     t: number;
     payload: object;
     webPort: string | null;
+    publicBaseUrl: string | null;
   } | null = null;
   let resolveCalls = 0;
 
@@ -69,9 +70,14 @@ function makeInstallInfoApp({ cliPath, port, env = {}, sidecarEnv = {}, dataDir 
     }
     const now = Date.now();
     const webPort = env[SIDECAR_ENV.WEB_PORT] ?? null;
+    const rawPublicBaseUrl = env.OD_PUBLIC_BASE_URL?.trim();
+    const publicBaseUrl = rawPublicBaseUrl && /^https?:\/\//i.test(rawPublicBaseUrl)
+      ? rawPublicBaseUrl.replace(/\/+$/u, '')
+      : null;
     if (
       cache
       && cache.webPort === webPort
+      && cache.publicBaseUrl === publicBaseUrl
       && now - cache.t < TTL_MS
     ) {
       return res.json(cache.payload);
@@ -91,9 +97,11 @@ function makeInstallInfoApp({ cliPath, port, env = {}, sidecarEnv = {}, dataDir 
       if (value != null && value.length > 0) inheritedSidecarEnv[key] = value;
     }
     const webPortNum = webPort == null ? Number.NaN : Number(webPort);
-    const webBaseUrl = Number.isFinite(webPortNum) && webPortNum > 0
-      ? `http://127.0.0.1:${webPortNum}`
-      : null;
+    const webBaseUrl = publicBaseUrl ?? (
+      Number.isFinite(webPortNum) && webPortNum > 0
+        ? `http://127.0.0.1:${webPortNum}`
+        : null
+    );
     const payload = buildMcpInstallPayload({
       cliPath,
       cliExists: fs.existsSync(cliPath),
@@ -107,7 +115,7 @@ function makeInstallInfoApp({ cliPath, port, env = {}, sidecarEnv = {}, dataDir 
       sidecarEnv: inheritedSidecarEnv,
       webBaseUrl,
     });
-    cache = { t: now, payload, webPort };
+    cache = { t: now, payload, webPort, publicBaseUrl };
     res.json(payload);
   });
 
@@ -302,6 +310,48 @@ describe('GET /api/mcp/install-info', () => {
         await fetch(`http://127.0.0.1:${port}/api/mcp/install-info`),
       );
       expect(afterRestart.webBaseUrl).toBe('http://127.0.0.1:53421');
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it('uses OD_PUBLIC_BASE_URL for webBaseUrl instead of the loopback web port', async () => {
+    const env: NodeJS.ProcessEnv = {
+      OD_PUBLIC_BASE_URL: 'https://opendesign.selfhostingbox.com/',
+    };
+    const { port, server } = await startHarness(
+      cliPath,
+      env,
+      dataDir,
+      inheritedSidecarEnv,
+    );
+    try {
+      env[SIDECAR_ENV.WEB_PORT] = '7456';
+      const body = await readInstallInfo(
+        await fetch(`http://127.0.0.1:${port}/api/mcp/install-info`),
+      );
+      expect(body.webBaseUrl).toBe('https://opendesign.selfhostingbox.com');
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it('falls back to the loopback web port when OD_PUBLIC_BASE_URL is absent or invalid', async () => {
+    const env: NodeJS.ProcessEnv = {
+      OD_PUBLIC_BASE_URL: 'not-a-url',
+      [SIDECAR_ENV.WEB_PORT]: '7456',
+    };
+    const { port, server } = await startHarness(
+      cliPath,
+      env,
+      dataDir,
+      inheritedSidecarEnv,
+    );
+    try {
+      const body = await readInstallInfo(
+        await fetch(`http://127.0.0.1:${port}/api/mcp/install-info`),
+      );
+      expect(body.webBaseUrl).toBe('http://127.0.0.1:7456');
     } finally {
       await new Promise<void>((done) => server.close(() => done()));
     }

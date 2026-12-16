@@ -407,7 +407,7 @@ describe('public MCP discovery + generation tools', () => {
     const result = await handleMcpToolCall('http://127.0.0.1:17456', 'get_run', { runId: 'run-42' });
     const parsed = JSON.parse(firstText(result));
 
-    expect(parsed.previewUrl).toBe(buildProjectRawFileUrl('http://127.0.0.1:17456', 'project-1', 'index.html'));
+    expect(parsed.previewUrl).toBe(buildProjectRawFileUrl('http://127.0.0.1:65321', 'project-1', 'index.html'));
     expect(parsed.studioUrl).toBe('http://127.0.0.1:65321/projects/project-1/conversations/conv-9/files/index.html');
     expect(parsed.artifactRef).toEqual({
       projectId: 'project-1',
@@ -547,6 +547,70 @@ describe('public MCP discovery + generation tools', () => {
     const parsed = JSON.parse(firstText(result));
     expect(parsed.studioUrl).toBe(
       `http://127.0.0.1:65321/projects/${PROJECT_UUID}/conversations/conv-9/files/index.html`,
+    );
+    expect(parsed.previewUrl).toBe(buildProjectRawFileUrl('http://127.0.0.1:65321', PROJECT_UUID, 'index.html'));
+  });
+
+  it('uses the configured public base URL for get_project studio and preview links', async () => {
+    const publicBaseUrl = 'https://opendesign.selfhostingbox.com';
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/mcp/install-info')) {
+        return new Response(JSON.stringify({ webBaseUrl: publicBaseUrl }), { status: 200 });
+      }
+      if (url.endsWith('/api/projects/' + PROJECT_UUID)) {
+        return new Response(JSON.stringify({ project: { id: PROJECT_UUID, metadata: { entryFile: 'index.html' } } }), { status: 200 });
+      }
+      if (url.endsWith('/api/projects/' + PROJECT_UUID + '/conversations')) {
+        return new Response(JSON.stringify({ conversations: [{ id: 'conv-9', projectId: PROJECT_UUID }] }), { status: 200 });
+      }
+      if (url.endsWith('/api/projects/' + PROJECT_UUID + '/files')) {
+        return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      }
+      throw new Error('unexpected url ' + url);
+    });
+    vi.stubGlobal('fetch', withDirectory(fetchMock));
+
+    const result = await handleMcpToolCall('http://127.0.0.1:17456', 'get_project', { project: PROJECT_UUID });
+    const parsed = JSON.parse(firstText(result));
+    expect(parsed.studioUrl).toBe(
+      `${publicBaseUrl}/projects/${PROJECT_UUID}/conversations/conv-9/files/index.html`,
+    );
+    expect(parsed.previewUrl).toBe(
+      buildProjectRawFileUrl(publicBaseUrl, PROJECT_UUID, 'index.html'),
+    );
+  });
+
+  it('uses the configured public base URL for get_run preview and studio links', async () => {
+    const publicBaseUrl = 'https://opendesign.selfhostingbox.com';
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/mcp/install-info')) {
+        return new Response(JSON.stringify({ webBaseUrl: publicBaseUrl }), { status: 200 });
+      }
+      if (url.endsWith('/api/runs/run-42')) {
+        return new Response(JSON.stringify({
+          id: 'run-42',
+          status: 'succeeded',
+          projectId: 'project-1',
+          conversationId: 'conv-9',
+        }), { status: 200 });
+      }
+      if (url.endsWith('/api/projects/project-1')) {
+        return new Response(JSON.stringify({ project: { id: 'project-1', metadata: { entryFile: 'index.html' } } }), { status: 200 });
+      }
+      if (url.endsWith('/api/runs/run-42/events')) {
+        return new Response('', { status: 200 });
+      }
+      throw new Error('unexpected url ' + url);
+    });
+    vi.stubGlobal('fetch', withDirectory(fetchMock));
+
+    const result = await handleMcpToolCall('http://127.0.0.1:17456', 'get_run', { runId: 'run-42' });
+    const parsed = JSON.parse(firstText(result));
+    expect(parsed.previewUrl).toBe(
+      buildProjectRawFileUrl(publicBaseUrl, 'project-1', 'index.html'),
+    );
+    expect(parsed.studioUrl).toBe(
+      `${publicBaseUrl}/projects/project-1/conversations/conv-9/files/index.html`,
     );
   });
 

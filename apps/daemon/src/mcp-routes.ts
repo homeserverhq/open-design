@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import fs from 'node:fs';
 import { SIDECAR_ENV } from '@open-design/sidecar-proto';
 import { buildMcpInstallPayload, type McpInstallPayload } from './mcp-install-info.js';
+import { configuredPublicBaseUrl, requestPublicBaseUrl } from './public-base-url.js';
 import { installCodexMcp, probeCodexInstall, refreshOwnedCodexMcp, uninstallCodexMcp } from './codex-cli.js';
 import { isManagedMcpBootstrapEnv } from './mcp-bootstrap.js';
 import { isCodexRegistrationOwnedBy, managedMcpRegistrationEnv } from './mcp-managed-registration.js';
@@ -34,6 +35,7 @@ export function registerMcpRoutes(app: Express, ctx: RegisterMcpRoutesDeps) {
     t: number;
     payload: object;
     webPort: string | null;
+    publicBaseUrl: string | null;
   } | null = null;
 
   // Resolve the install snippet for the current daemon. Shared by the
@@ -62,16 +64,20 @@ export function registerMcpRoutes(app: Express, ctx: RegisterMcpRoutesDeps) {
       sidecarEnv.OD_MCP_BOOTSTRAP_ARGS = mcpBootstrapArgs;
     }
     Object.assign(sidecarEnv, managedMcpRegistrationEnv());
-    // tools-dev / packaged launchers export OD_WEB_PORT so the daemon
-    // knows where the browser-facing OpenDesign studio is running.
-    // CLI-only / headless launches set neither and webBaseUrl falls
-    // through as null — MCP clients then just omit the studio deep
-    // link from their responses.
+    // Browser-facing links (studio deep links and raw preview URLs) must
+    // use the externally-routable origin when the deployment pins one.
+    // tools-dev / packaged launchers only export OD_WEB_PORT, so local dev
+    // keeps using the loopback web port as a fallback. CLI-only / headless
+    // launches set neither and webBaseUrl falls through as null — MCP
+    // clients then just omit the studio deep link from their responses.
+    const configuredWebBaseUrl = configuredPublicBaseUrl();
     const webPortRaw = process.env[SIDECAR_ENV.WEB_PORT];
     const webPortNum = webPortRaw ? Number(webPortRaw) : Number.NaN;
-    const webBaseUrl = Number.isFinite(webPortNum) && webPortNum > 0
-      ? `http://127.0.0.1:${webPortNum}`
-      : null;
+    const webBaseUrl = configuredWebBaseUrl ?? (
+      Number.isFinite(webPortNum) && webPortNum > 0
+        ? `http://127.0.0.1:${webPortNum}`
+        : null
+    );
     return buildMcpInstallPayload({
       cliPath,
       cliExists: fs.existsSync(cliPath),
@@ -99,15 +105,17 @@ export function registerMcpRoutes(app: Express, ctx: RegisterMcpRoutesDeps) {
     }
     const now = Date.now();
     const webPort = process.env[SIDECAR_ENV.WEB_PORT] ?? null;
+    const publicBaseUrl = configuredPublicBaseUrl();
     if (
       installInfoCache
       && installInfoCache.webPort === webPort
+      && installInfoCache.publicBaseUrl === publicBaseUrl
       && now - installInfoCache.t < INSTALL_INFO_TTL_MS
     ) {
       return res.json(installInfoCache.payload);
     }
     const payload = computeInstallPayload();
-    installInfoCache = { t: now, payload, webPort };
+    installInfoCache = { t: now, payload, webPort, publicBaseUrl };
     res.json(payload);
   });
 
@@ -397,14 +405,7 @@ export function registerMcpRoutes(app: Express, ctx: RegisterMcpRoutesDeps) {
 }
 
 function getPublicBaseUrl(req: any) {
-  const env = process.env.OD_PUBLIC_BASE_URL;
-  if (env && /^https?:\/\//i.test(env)) {
-    return env.replace(/\/+$/u, '');
-  }
-  const proto = req.protocol || 'http';
-  const host = req.get('host');
-  if (!host) return `http://localhost:${process.env.OD_PORT ?? '7456'}`;
-  return `${proto}://${host}`;
+  return requestPublicBaseUrl(req);
 }
 
 function mcpOAuthCallbackUrl(req: any) {
