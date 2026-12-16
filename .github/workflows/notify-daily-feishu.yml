@@ -163,7 +163,7 @@ jobs:
     needs:
       - resolve
       - build
-    if: ${{ github.event.repository.fork != true && (always() && needs.build.result == 'failure') }}
+    if: ${{ always() && needs.build.result == 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted notifier
