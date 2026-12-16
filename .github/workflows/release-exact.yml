@@ -33,7 +33,7 @@ concurrency:
 jobs:
   plan:
     name: Plan release-neutral Terminal scenes
-    if: github.ref == 'refs/heads/main'
+    if: ${{ github.event.repository.fork != true && (github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.convergence.outputs.run }}
@@ -119,6 +119,7 @@ jobs:
           retention-days: 1
 
   scene:
+    if: github.event.repository.fork != true
     name: Terminal scene (${{ matrix.target }})
     needs: [plan]
     strategy:
@@ -268,6 +269,7 @@ jobs:
           retention-days: 1
 
   prepare:
+    if: github.event.repository.fork != true
     name: Prepare signed exact content
     needs: [plan, scene]
     runs-on: ubuntu-24.04
@@ -361,6 +363,7 @@ jobs:
           retention-days: 1
 
   distribution:
+    if: github.event.repository.fork != true
     name: Terminal distribution (${{ matrix.target }})
     needs: [plan, prepare]
     strategy:
@@ -425,6 +428,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event.repository.fork != true
     name: Finalize and publish exact channel
     needs: [plan, distribution]
     runs-on: ubuntu-24.04
@@ -570,6 +574,7 @@ jobs:
           retention-days: 30
 
   acceptance:
+    if: github.event.repository.fork != true
     name: Public installed acceptance (${{ matrix.shell }}/${{ matrix.target }})
     needs: [plan, publish]
     strategy:
@@ -658,6 +663,7 @@ jobs:
           retention-days: 30
 
   activate:
+    if: github.event.repository.fork != true
     name: Activate accepted exact channel
     needs: [acceptance]
     runs-on: ubuntu-24.04

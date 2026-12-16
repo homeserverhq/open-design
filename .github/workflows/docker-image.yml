@@ -44,6 +44,7 @@ on:
 
 jobs:
   build-and-push:
+    if: github.event.repository.fork != true
     runs-on: ubuntu-latest
     outputs:
       reconciliation: ${{ steps.verify.outputs.reconciliation }}

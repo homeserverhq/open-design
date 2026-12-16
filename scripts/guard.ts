@@ -131,6 +131,10 @@ const residualAllowedExactPaths = new Set([
   // spawns it through a PATH shim, so it must be directly executable by Node
   // without a transform — same precedent as `fake-vela.mjs` above.
   "apps/daemon/tests/fixtures/fake-kimi-acp-cli.mjs",
+  // MCP sidecar is a standalone npm package; its token helper is a direct Node
+  // CLI and its mock OpenDesign upstream is a directly-spawned stdio fixture.
+  "mcp/scripts/hash-token.mjs",
+  "mcp/tests/fixtures/mock-od-mcp.mjs",
   "tools/dev/bin/tools-dev.mjs",
   "tools/dev/esbuild.config.mjs",
   "tools/pack/bin/tools-pack.mjs",

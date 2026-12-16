@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   gc:
+    if: github.event.repository.fork != true
     name: GC orphaned preview clips
     runs-on: ubuntu-24.04
     timeout-minutes: 20

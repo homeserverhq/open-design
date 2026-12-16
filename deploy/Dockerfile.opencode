@@ -1,0 +1,22 @@
+# Custom OpenDesign runtime image with an embedded OpenCode CLI.
+#
+# Keeps the stock deploy/Dockerfile untouched for upstream image builds.
+ARG OD_VERSION=0.27.4
+ARG OPENCODE_VERSION=1.19.6
+
+FROM ghcr.io/nexu-io/od:${OD_VERSION}
+
+ARG OPENCODE_VERSION
+
+USER root
+
+RUN npm install --global --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" && \
+    mkdir -p \
+      /home/open-design/.config/opencode \
+      /home/open-design/.local/share/opencode \
+      /home/open-design/.cache/opencode && \
+    chown -R open-design:open-design /home/open-design
+
+ENV HOME=/home/open-design
+
+USER open-design

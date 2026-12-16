@@ -1,0 +1,19 @@
+{
+  "tokens": [
+    {
+      "id": "openwebui",
+      "role": "all",
+      "sha256": "REPLACE_WITH_64_HEX"
+    },
+    {
+      "id": "opencode",
+      "role": "safewrite",
+      "sha256": "REPLACE_WITH_64_HEX"
+    },
+    {
+      "id": "reader",
+      "role": "readonly",
+      "sha256": "REPLACE_WITH_64_HEX"
+    }
+  ]
+}

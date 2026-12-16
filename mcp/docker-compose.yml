@@ -1,0 +1,97 @@
+name: opendesign-mcp
+
+services:
+  open-design:
+    image: ghcr.io/nexu-io/od:${OD_VERSION:?Set OD_VERSION in .env}
+    container_name: open-design
+    restart: always
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=192}
+      OD_BIND_HOST: 0.0.0.0
+      OD_ALLOWED_ORIGINS: ${OPEN_DESIGN_ALLOWED_ORIGINS:-}
+      OD_PORT: 7456
+      OD_WEB_PORT: 7456
+      OD_API_TOKEN: ${OD_API_TOKEN:?Set OD_API_TOKEN in .env}
+    ports:
+      # Browser/UI access only. The MCP sidecar is never published here.
+      - "127.0.0.1:${OPEN_DESIGN_PORT:-7456}:7456"
+    volumes:
+      - open_design_data:/app/.od
+    networks:
+      - design
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${OPEN_DESIGN_MEM_LIMIT:-384m}
+    pids_limit: 256
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  opendesign-mcp:
+    build:
+      context: .
+      args:
+        OD_VERSION: ${OD_VERSION:?Set OD_VERSION in .env}
+    image: open-design-mcp:local
+    container_name: opendesign-mcp
+    restart: always
+    # Share OpenDesign's network namespace so `od mcp --daemon-url
+    # http://127.0.0.1:7456` reaches the daemon over loopback. Clients on the
+    # `design` network reach this sidecar at http://open-design:7457/mcp.
+    network_mode: "service:open-design"
+    depends_on:
+      open-design:
+        condition: service_healthy
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 7457
+      OD_DAEMON_URL: http://127.0.0.1:7456
+      OD_CLI_PATH: /app/apps/daemon/dist/cli.js
+      OD_MCP_TOKENS_FILE: /run/secrets/opendesign-mcp-tokens.json
+      OD_MCP_SESSION_IDLE_MS: ${OD_MCP_SESSION_IDLE_MS:-1800000}
+      OD_MCP_MAX_SESSIONS: ${OD_MCP_MAX_SESSIONS:-64}
+      OD_MCP_LOG_LEVEL: ${OD_MCP_LOG_LEVEL:-info}
+    volumes:
+      - ./config/tokens.json:/run/secrets/opendesign-mcp-tokens.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${OD_MCP_MEM_LIMIT:-256m}
+    pids_limit: 128
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7457/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  design:
+    # Other client stacks and agents can attach here and reach
+    # http://open-design:7457/mcp. The sidecar itself shares OpenDesign's
+    # network namespace, so it has no separate service endpoint.
+    name: opendesign-design
+
+volumes:
+  open_design_data:

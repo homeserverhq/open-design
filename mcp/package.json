@@ -1,0 +1,27 @@
+{
+  "name": "opendesign-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Authenticated Streamable HTTP MCP sidecar for OpenDesign with read-only, safe-write, and full-access roles.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "test": "vitest run",
+    "hash-token": "node scripts/hash-token.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "express": "5.2.1"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

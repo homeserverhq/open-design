@@ -9,6 +9,10 @@
 node_modules
 dist
 coverage
+mcp/node_modules
+mcp/dist
+mcp/config/tokens.json
+mcp/.env
 *.log
 tsconfig.tsbuildinfo
 deploy/*.env

@@ -210,6 +210,7 @@ env:
   OD_VELA_WEB_URL_PROD: ${{ secrets.VELA_WEB_URL_PROD }}
 jobs:
   metadata:
+    if: github.event.repository.fork != true
     name: Prepare prerelease metadata
     runs-on: ubuntu-latest
     env:
@@ -321,7 +322,7 @@ jobs:
     # for that, and they live in this job rather than a job of their own
     # precisely because nothing may depend on the dispatchers.
     needs: metadata
-    if: ${{ needs.metadata.result == 'success' }}
+    if: ${{ github.event.repository.fork != true && (needs.metadata.result == 'success') }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -464,6 +465,7 @@ jobs:
           RUN_URL: ${{ steps.notice.outputs.run_url }}
         run: node --experimental-strip-types tools/release/src/notifications/feishu-notice.ts
   build_mac:
+    if: github.event.repository.fork != true
     name: Build prerelease mac arm64
     # Deliberately NOT gated on any test suite, and neither is `publish`. A
     # prerelease exists so a person can install it and test it by hand;
@@ -880,7 +882,7 @@ jobs:
     # promotion gate reads platforms.macIntel out of the prerelease metadata and
     # an Intel-less prerelease simply cannot be promoted — see the
     # enable_mac_x64 input description and AGENTS.md "Release channel model".
-    if: ${{ inputs.enable_mac_x64 }}
+    if: ${{ github.event.repository.fork != true && (inputs.enable_mac_x64) }}
     runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
@@ -1175,6 +1177,7 @@ jobs:
           retention-days: 1
       # Packaged smoke moved to release-prerelease-smoke.yml — see build_mac.
   build_win:
+    if: github.event.repository.fork != true
     name: Build prerelease win x64
     # Tests never gate delivery on this channel — see build_mac.
     needs: metadata
@@ -1396,7 +1399,7 @@ jobs:
     name: Build prerelease linux x64
     # Tests never gate delivery on this channel — see build_mac.
     needs: metadata
-    if: ${{ vars.ENABLE_STABLE_LINUX == 'true' }}
+    if: ${{ github.event.repository.fork != true && (vars.ENABLE_STABLE_LINUX == 'true') }}
     runs-on: ubuntu-latest
     outputs:
       smoke_result: ${{ steps.linux_smoke.outcome }}
@@ -1538,6 +1541,7 @@ jobs:
       - build_linux
     if: >-
       ${{
+        github.event.repository.fork != true &&
         always() &&
         !cancelled() &&
         needs.metadata.result == 'success' &&
@@ -1733,6 +1737,7 @@ jobs:
     # dispatched, and it is unchanged.
     if: >-
       ${{
+        github.event.repository.fork != true &&
         always() && !cancelled() &&
         inputs.enable_smoke &&
         needs.publish.result == 'success' &&
@@ -1779,7 +1784,7 @@ jobs:
       - build_win
       - build_linux
       - publish
-    if: ${{ always() && needs.publish.result != 'success' }}
+    if: ${{ github.event.repository.fork != true && (always() && needs.publish.result != 'success') }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

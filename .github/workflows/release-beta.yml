@@ -359,7 +359,7 @@ env:
 jobs:
   metadata:
     name: Prepare beta metadata
-    if: github.repository == 'nexu-io/open-design'
+    if: ${{ github.event.repository.fork != true && (github.repository == 'nexu-io/open-design') }}
     runs-on: ubuntu-latest
     env:
       RELEASE_PUBLIC_ORIGIN: ${{ inputs.release_public_origin != '' && inputs.release_public_origin || vars.CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN }}
@@ -475,6 +475,7 @@ jobs:
         run: pnpm exec tools-release prepare beta
 
   typecheck:
+    if: github.event.repository.fork != true
     name: Validate web types independently
     needs: metadata
     runs-on: ubuntu-latest
@@ -503,7 +504,7 @@ jobs:
   build_mac_arm64:
     name: Build beta mac_arm64
     needs: metadata
-    if: ${{ inputs.enable_mac_arm64 }}
+    if: ${{ github.event.repository.fork != true && (inputs.enable_mac_arm64) }}
     runs-on: macos-15
     outputs:
       mac_arm64_url: ${{ steps.mac_arm64_platform_outputs.outputs.dmg_url }}
@@ -880,7 +881,7 @@ jobs:
   build_mac_x64:
     name: Build beta mac_x64
     needs: metadata
-    if: ${{ inputs.enable_mac_x64 }}
+    if: ${{ github.event.repository.fork != true && (inputs.enable_mac_x64) }}
     runs-on: macos-15-intel
     env:
       RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
@@ -1187,7 +1188,7 @@ jobs:
   build_win_x64:
     name: Build beta win_x64
     needs: metadata
-    if: ${{ inputs.enable_win_x64 }}
+    if: ${{ github.event.repository.fork != true && (inputs.enable_win_x64) }}
     runs-on: windows-latest
     outputs:
       smoke_result: ${{ steps.win_x64_smoke.outcome }}
@@ -1486,7 +1487,7 @@ jobs:
   build_linux_x64:
     name: Build beta linux_x64
     needs: metadata
-    if: ${{ inputs.enable_linux_x64 }}
+    if: ${{ github.event.repository.fork != true && (inputs.enable_linux_x64) }}
     runs-on: ubuntu-latest
     env:
       RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
@@ -1609,6 +1610,7 @@ jobs:
       - build_linux_x64
     if: >-
       ${{
+        github.event.repository.fork != true &&
         always() &&
         !cancelled() &&
         inputs.publish &&

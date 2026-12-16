@@ -94,6 +94,7 @@ jobs:
   # rejected here, and every condition exits 1 rather than skipping green — a
   # withdrawal that quietly did nothing reads as "handled".
   guard:
+    if: github.event.repository.fork != true
     name: validate request
     runs-on: ubuntu-24.04
     steps:
@@ -155,6 +156,7 @@ jobs:
           fi
 
   withdraw:
+    if: github.event.repository.fork != true
     name: withdraw the cut
     needs: guard
     runs-on: ubuntu-24.04

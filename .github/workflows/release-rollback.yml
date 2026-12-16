@@ -70,6 +70,7 @@ jobs:
   # rejected here, and every condition is a step that exits 1 rather than an
   # `if:` that would skip green.
   guard:
+    if: github.event.repository.fork != true
     name: validate request
     runs-on: ubuntu-24.04
     steps:
@@ -103,6 +104,7 @@ jobs:
           fi
 
   rollback:
+    if: github.event.repository.fork != true
     name: repoint stable latest
     needs: guard
     runs-on: ubuntu-24.04

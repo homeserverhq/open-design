@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   bake:
+    if: github.event.repository.fork != true
     name: Bake plugin previews
     runs-on: ubuntu-24.04
     timeout-minutes: 90

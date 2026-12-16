@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   resolve:
+    if: github.event.repository.fork != true
     name: Resolve authoritative stable identity
     runs-on: ubuntu-latest
     permissions:
@@ -101,6 +102,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish_version:
+    if: github.event.repository.fork != true
     name: Reconcile immutable version tag
     needs: resolve
     permissions:
@@ -113,6 +115,7 @@ jobs:
       expected_revision: ${{ needs.resolve.outputs.commit }}
 
   promote_latest:
+    if: github.event.repository.fork != true
     name: Reconcile latest alias
     needs:
       - resolve

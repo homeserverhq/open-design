@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   seed-pnpm-windows:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pack_cache_run_id == '')
+    if: ${{ github.event.repository.fork != true && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pack_cache_run_id == '')) }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -39,7 +39,7 @@ jobs:
   # size (small/medium/large). One Linux seed under the pinned home store path
   # is enough for the whole fleet; no per-size matrix required.
   seed-pnpm-linux:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pack_cache_run_id == '')
+    if: ${{ github.event.repository.fork != true && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pack_cache_run_id == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -52,7 +52,7 @@ jobs:
           save-pnpm-cache: 'true'
 
   clean-closed-pr-buildkit:
-    if: github.event_name == 'pull_request_target' && github.repository == 'nexu-io/open-design'
+    if: ${{ github.event.repository.fork != true && (github.event_name == 'pull_request_target' && github.repository == 'nexu-io/open-design') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -90,7 +90,7 @@ jobs:
           echo "Deleted $count closed-PR BuildKit caches ($bytes bytes) for $CACHE_REF"
 
   save-windows-pack:
-    if: github.event_name == 'workflow_dispatch' && inputs.pack_cache_run_id != ''
+    if: ${{ github.event.repository.fork != true && (github.event_name == 'workflow_dispatch' && inputs.pack_cache_run_id != '') }}
     runs-on: windows-latest
     timeout-minutes: 20
     concurrency:

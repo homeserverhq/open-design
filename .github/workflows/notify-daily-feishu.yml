@@ -40,7 +40,7 @@ concurrency:
 jobs:
   resolve:
     name: Resolve build ref
-    if: github.repository == 'nexu-io/open-design'
+    if: ${{ github.event.repository.fork != true && (github.repository == 'nexu-io/open-design') }}
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.pick.outputs.ref }}
@@ -87,6 +87,7 @@ jobs:
         run: node --experimental-strip-types workflow-source/.github/scripts/release/resolve-daily-beta-recovery.ts
 
   build:
+    if: github.event.repository.fork != true
     name: Build beta from main
     needs: resolve
     uses: ./.github/workflows/release-beta.yml
@@ -104,7 +105,7 @@ jobs:
     needs:
       - resolve
       - build
-    if: ${{ !cancelled() && needs.build.outputs.beta_version != '' }}
+    if: ${{ github.event.repository.fork != true && (!cancelled() && needs.build.outputs.beta_version != '') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout built ref
@@ -162,7 +163,7 @@ jobs:
     needs:
       - resolve
       - build
-    if: ${{ always() && needs.build.result == 'failure' }}
+    if: ${{ github.event.repository.fork != true && (always() && needs.build.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted notifier
