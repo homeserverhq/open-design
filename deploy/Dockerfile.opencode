@@ -15,6 +15,10 @@ RUN npm install --global --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" 
       /home/open-design/.config/opencode \
       /home/open-design/.local/share/opencode \
       /home/open-design/.cache/opencode && \
+    npm install --no-audit --no-fund \
+      --prefix /home/open-design/.config/opencode \
+      "@opencode-ai/plugin@${OPENCODE_VERSION}" && \
+    printf 'node_modules\n' > /home/open-design/.config/opencode/.gitignore && \
     chown -R open-design:open-design /home/open-design
 
 ENV HOME=/home/open-design
