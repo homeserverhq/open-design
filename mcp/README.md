@@ -6,8 +6,10 @@ OpenDesign exposes MCP only over stdio (`od mcp`) and has no bearer-token
 support for that client. This sidecar:
 
 - exposes a Streamable HTTP MCP endpoint for multiple agents;
-- authenticates each request with a bearer token;
-- enforces `readonly`, `safewrite`, and `all` tool roles;
+- allows anonymous discovery (`initialize`, `ping`, `tools/list`) so tool
+  catalogs can be indexed without credentials;
+- requires a bearer token for every action (`tools/call`, resources) and
+  enforces `readonly`, `safewrite`, and `all` tool roles;
 - preserves OpenDesign tool descriptions, schemas, annotations, and `_meta`;
 - runs one isolated `od mcp` child process per downstream MCP session;
 - shares OpenDesign's network namespace so the upstream child reaches the
@@ -48,7 +50,8 @@ Current tool split:
 external sign-in flow. `delete_file` and `delete_project` are destructive and
 are available only under `all`.
 
-Resources are read-only and available to all roles.
+Resources are read-only, require a valid bearer token, and are available to all
+roles.
 
 ## Endpoint
 
@@ -67,11 +70,22 @@ Health endpoints:
 
 ## Authentication
 
-Every `/mcp` request requires:
+Discovery requests (`initialize`, `notifications/initialized`, `ping`, and
+`tools/list`) do not require a token. They return the complete upstream tool
+catalog when anonymous; a valid token filters the catalog to that token's role.
+Missing or invalid credentials on discovery are treated as anonymous. This
+catalog is public by design, while no OpenDesign data is read or modified.
+
+Action requests (`tools/call`, `resources/list`, `resources/read`) require:
 
 ```http
 Authorization: Bearer <token>
 ```
+
+A missing or invalid bearer on an action returns `401` with
+`WWW-Authenticate: Bearer`. An anonymous session can perform discovery, then is
+bound to the first valid credential that performs an action on it; a different
+credential cannot reuse that bound session.
 
 Tokens are configured as SHA-256 hashes in a JSON file mounted read-only at
 `OD_MCP_TOKENS_FILE`:
@@ -97,7 +111,8 @@ Tokens are configured as SHA-256 hashes in a JSON file mounted read-only at
 - At least one active token is required for each role at startup.
 - A token ID is an audit identity. Tokens may be rotated independently.
 - `expiresAt` and `disabled: true` are optional.
-- Sessions are bound to the token ID and role that created them.
+- Authenticated sessions are bound to the token ID and role that created them;
+  anonymous sessions bind on their first valid action.
 - Send `SIGHUP` after replacing the token file to reload it. Unknown, removed,
   or rotated credentials have their sessions closed. An invalid reload leaves
   the previous configuration active.

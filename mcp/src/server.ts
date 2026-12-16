@@ -14,6 +14,27 @@ export interface AppDependencies {
 
 const SESSION_HEADER = 'mcp-session-id';
 
+/**
+ * MCP requests that only discover the server/tool catalog. They may be served
+ * anonymously; every action request still requires a valid bearer token.
+ */
+const DISCOVERY_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+]);
+
+function requestRequiresAuth(req: Request): boolean {
+  if (req.method !== 'POST') return false;
+  const messages: unknown[] = Array.isArray(req.body) ? req.body : [req.body];
+  return messages.some((message) => {
+    if (!message || typeof message !== 'object') return true;
+    const method = (message as { method?: unknown }).method;
+    return typeof method !== 'string' || !DISCOVERY_METHODS.has(method);
+  });
+}
+
 function bearerToken(header: string | undefined): string | null {
   if (!header) return null;
   const match = /^Bearer[\t ]+(\S+)[\t ]*$/i.exec(header);
@@ -64,7 +85,7 @@ export class SessionManager {
     return this.sessions.size + this.pending.size < this.config.maxSessions;
   }
 
-  async createSession(principal: Principal): Promise<McpSession> {
+  async createSession(principal: Principal | null): Promise<McpSession> {
     if (!this.canCreateSession()) {
       throw new SessionCapacityError('MCP session capacity reached');
     }
@@ -108,9 +129,11 @@ export class SessionManager {
   async closeRevoked(revoked: Principal[]): Promise<void> {
     if (revoked.length === 0) return;
     const revokedKeys = new Set(revoked.map((principal) => `${principal.tokenId}\u0000${principal.role}`));
-    const targets = [...this.sessions.values(), ...this.pending].filter((session) =>
-      revokedKeys.has(`${session.principal.tokenId}\u0000${session.principal.role}`),
-    );
+    const targets = [...this.sessions.values(), ...this.pending].filter((session) => {
+      const principal = session.principal;
+      return principal !== null
+        && revokedKeys.has(`${principal.tokenId}\u0000${principal.role}`);
+    });
     await Promise.allSettled(targets.map((session) => session.close()));
   }
 
@@ -182,29 +205,37 @@ export function createApp(deps: AppDependencies): StartedApp {
     });
   });
 
-  // Authenticate before parsing the request body.
+  // Parse the JSON-RPC body before authorizing so discovery methods can be
+  // distinguished from action methods. Malformed JSON still fails with 400.
+  app.use('/mcp', express.json({ limit: config.maxBodyBytes }));
+
+  // Discovery (initialize/ping/tools/list) works anonymously. Actions require
+  // a valid bearer token; an invalid token is treated as anonymous for
+  // discovery so passthrough indexers can still enumerate the catalog.
   app.use('/mcp', (req: Request, res: Response, next: NextFunction) => {
     const rawToken = bearerToken(req.headers.authorization);
-    if (!rawToken) {
-      logger.warn('auth.fail', { reason: 'missing_bearer', method: req.method });
-      res.setHeader('WWW-Authenticate', 'Bearer realm="opendesign-mcp"');
-      res.status(401).json(jsonRpcError('Authentication required'));
+    const principal = rawToken ? tokenStore.validate(rawToken) : null;
+    if (requestRequiresAuth(req) && !principal) {
+      if (rawToken) {
+        logger.warn('auth.fail', { reason: 'invalid_token', method: req.method });
+        res.setHeader('WWW-Authenticate', 'Bearer realm="opendesign-mcp", error="invalid_token"');
+        res.status(401).json(jsonRpcError('Invalid or expired token'));
+      } else {
+        logger.warn('auth.fail', { reason: 'missing_bearer', method: req.method });
+        res.setHeader('WWW-Authenticate', 'Bearer realm="opendesign-mcp"');
+        res.status(401).json(jsonRpcError('Authentication required'));
+      }
       return;
     }
-    const principal = tokenStore.validate(rawToken);
-    if (!principal) {
-      logger.warn('auth.fail', { reason: 'invalid_token', method: req.method });
-      res.setHeader('WWW-Authenticate', 'Bearer realm="opendesign-mcp", error="invalid_token"');
-      res.status(401).json(jsonRpcError('Invalid or expired token'));
-      return;
+    if (!principal && rawToken) {
+      logger.debug('auth.ignored', { reason: 'invalid_token', method: req.method });
     }
     res.locals.principal = principal;
     next();
   });
 
-  app.use('/mcp', express.json({ limit: config.maxBodyBytes }));
-
-  const principalFor = (res: Response): Principal => res.locals.principal as Principal;
+  const principalFor = (res: Response): Principal | null =>
+    (res.locals.principal as Principal | null | undefined) ?? null;
 
   const requireExistingSession = (req: Request, res: Response): McpSession | null => {
     const sessionId = req.headers[SESSION_HEADER];
@@ -218,16 +249,19 @@ export function createApp(deps: AppDependencies): StartedApp {
       return null;
     }
     const principal = principalFor(res);
-    if (
-      session.principal.tokenId !== principal.tokenId
-      || session.principal.role !== principal.role
-    ) {
-      logger.warn('session.principal_mismatch', {
-        sessionId,
-        tokenId: principal.tokenId,
-        role: principal.role,
-      });
-      res.status(403).json(jsonRpcError('MCP session belongs to a different credential', -32001));
+    if (principal) {
+      if (!session.bindPrincipal(principal)) {
+        logger.warn('session.principal_mismatch', {
+          sessionId,
+          tokenId: principal.tokenId,
+          role: principal.role,
+        });
+        res.status(403).json(jsonRpcError('MCP session belongs to a different credential', -32001));
+        return null;
+      }
+    } else if (session.principal && req.method !== 'POST') {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="opendesign-mcp"');
+      res.status(401).json(jsonRpcError('Authentication required'));
       return null;
     }
     return session;
@@ -254,8 +288,8 @@ export function createApp(deps: AppDependencies): StartedApp {
         }
         if (error instanceof UpstreamUnavailableError) {
           logger.error('session.upstream_unavailable', {
-            tokenId: principal.tokenId,
-            role: principal.role,
+            tokenId: principal?.tokenId ?? null,
+            role: principal?.role ?? null,
             error: error.message,
           });
           res.status(503).json(jsonRpcError('OpenDesign MCP upstream is unavailable'));

@@ -88,12 +88,14 @@ async function createHarness(overrides: Partial<SidecarConfig> = {}): Promise<Ha
   return harness;
 }
 
-async function connectClient(harness: Harness, token: string): Promise<{
+async function connectClient(harness: Harness, token: string | null = null): Promise<{
   client: Client;
   transport: StreamableHTTPClientTransport;
 }> {
   const transport = new StreamableHTTPClientTransport(new URL(harness.url), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    requestInit: {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
   });
   const client = new Client({ name: 'sidecar-test-client', version: '1.0.0' });
   await client.connect(transport);
@@ -107,6 +109,24 @@ function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
     .map((item) => item.text)
     .join('\n');
 }
+
+async function rpcJson(response: Response): Promise<Record<string, any>> {
+  const text = await response.text();
+  if ((response.headers.get('content-type') ?? '').includes('text/event-stream')) {
+    const data = text
+      .split(/\r?\n/)
+      .find((line) => line.startsWith('data: '));
+    if (!data) throw new Error(`no SSE data in response: ${text}`);
+    return JSON.parse(data.slice(6));
+  }
+  return JSON.parse(text);
+}
+
+const initializeParams = {
+  protocolVersion: '2025-06-18',
+  capabilities: {},
+  clientInfo: { name: 'sidecar-test', version: '1.0.0' },
+};
 
 beforeEach(() => {
   harnesses.length = 0;
@@ -123,28 +143,114 @@ afterEach(async () => {
 });
 
 describe('streamable HTTP sidecar', () => {
-  it('serves liveness and rejects missing or invalid tokens', async () => {
+  it('serves liveness, allows anonymous discovery, and requires auth for actions', async () => {
     const h = await createHarness();
     const health = await fetch(`http://127.0.0.1:${h.port}/healthz`);
     expect(health.status).toBe(200);
 
-    const missing = await fetch(h.url, {
+    const missingInit = await fetch(h.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initializeParams }),
     });
-    expect(missing.status).toBe(401);
-    expect(missing.headers.get('www-authenticate')).toContain('Bearer');
+    expect(missingInit.status).toBe(200);
 
-    const wrong = await fetch(h.url, {
+    const wrongInit = await fetch(h.url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
         Authorization: 'Bearer not-a-real-token',
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: initializeParams }),
     });
-    expect(wrong.status).toBe(401);
+    expect(wrongInit.status).toBe(200);
+
+    const missingAction = await fetch(h.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }),
+    });
+    expect(missingAction.status).toBe(401);
+    expect(missingAction.headers.get('www-authenticate')).toContain('Bearer');
+
+    const wrongAction = await fetch(h.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: 'Bearer not-a-real-token',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }),
+    });
+    expect(wrongAction.status).toBe(401);
+
+    const missingResources = await fetch(h.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/list', params: {} }),
+    });
+    expect(missingResources.status).toBe(401);
+  });
+
+  it('returns the complete tool catalog for anonymous and invalid-token discovery', async () => {
+    const h = await createHarness();
+    const anonymous = await connectClient(h);
+    const anonymousTools = (await anonymous.client.listTools()).tools;
+    expect(anonymousTools).toHaveLength(22);
+    expect(anonymousTools.some((tool) => tool.name === 'list_projects')).toBe(true);
+    expect(anonymousTools.some((tool) => tool.name === 'delete_project')).toBe(true);
+
+    const invalid = await connectClient(h, 'not-a-real-token');
+    expect((await invalid.client.listTools()).tools).toHaveLength(22);
+
+    const readonly = await connectClient(h, h.tokens.readonly);
+    expect((await readonly.client.listTools()).tools).toHaveLength(12);
+  });
+
+  it('rejects anonymous tool calls and binds an anonymous session on the first valid action', async () => {
+    const h = await createHarness();
+    const anonymous = await connectClient(h);
+    const sessionId = anonymous.transport.sessionId!;
+    expect(sessionId).toBeTruthy();
+
+    const anonymousCall = await fetch(h.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'mcp-session-id': sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }),
+    });
+    expect(anonymousCall.status).toBe(401);
+
+    const readonlyCall = await fetch(h.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${h.tokens.readonly}`,
+        'mcp-session-id': sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }),
+    });
+    expect(readonlyCall.status).toBe(200);
+    const readonlyBody = await rpcJson(readonlyCall);
+    expect(readonlyBody.result?.isError).not.toBe(true);
+    expect(readonlyBody.result?.content?.[0]?.text).toBe('executed:list_projects');
+
+    const differentCredential = await fetch(h.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${h.tokens.safewrite}`,
+        'mcp-session-id': sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }),
+    });
+    expect(differentCredential.status).toBe(403);
   });
 
   it('filters tools by role and preserves annotations and _meta', async () => {
@@ -312,9 +418,15 @@ describe('streamable HTTP sidecar', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
         Authorization: `Bearer ${h.tokens.safewrite}`,
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'list_projects', arguments: {} },
+      }),
     });
     expect(oldTokenResponse.status).toBe(401);
 

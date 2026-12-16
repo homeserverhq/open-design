@@ -16,7 +16,7 @@ import type { Principal, Role } from './tokens.js';
 import { UpstreamClient } from './upstream.js';
 
 export interface SessionOptions {
-  principal: Principal;
+  principal: Principal | null;
   odCliPath: string;
   daemonUrl: string;
   upstreamTimeoutMs: number;
@@ -40,8 +40,7 @@ function toolError(message: string): CallToolResult {
 }
 
 export class McpSession {
-  readonly principal: Principal;
-  readonly role: Role;
+  private principalValue: Principal | null;
   readonly createdAt = Date.now();
   lastUsedAt = Date.now();
 
@@ -60,20 +59,53 @@ export class McpSession {
 
   constructor(options: SessionOptions) {
     this.options = options;
-    this.principal = options.principal;
-    this.role = options.principal.role;
+    this.principalValue = options.principal;
     this.logger = options.logger;
     this.upstream = new UpstreamClient({
       odCliPath: options.odCliPath,
       daemonUrl: options.daemonUrl,
       timeoutMs: options.upstreamTimeoutMs,
       logger: options.logger,
-      sessionId: `token:${options.principal.tokenId}`,
+      sessionId: options.principal ? `token:${options.principal.tokenId}` : 'anonymous',
     });
   }
 
   get sessionId(): string | undefined {
     return this.sessionIdValue;
+  }
+
+  get principal(): Principal | null {
+    return this.principalValue;
+  }
+
+  get role(): Role | null {
+    return this.principalValue?.role ?? null;
+  }
+
+  /**
+   * Bind an anonymous session to the first valid credential that performs an
+   * action, or confirm that an already-bound session matches. Anonymous
+   * discovery never binds a session.
+   */
+  bindPrincipal(principal: Principal): boolean {
+    if (!this.principalValue) {
+      this.principalValue = principal;
+      this.logger.info('session.principal_bound', {
+        sessionId: this.sessionIdValue ?? null,
+        tokenId: principal.tokenId,
+        role: principal.role,
+      });
+      return true;
+    }
+    return this.principalValue.tokenId === principal.tokenId
+      && this.principalValue.role === principal.role;
+  }
+
+  private requirePrincipal(): Principal {
+    if (!this.principalValue) {
+      throw new Error('Authentication required');
+    }
+    return this.principalValue;
   }
 
   get busy(): boolean {
@@ -111,24 +143,25 @@ export class McpSession {
     });
 
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      const principal = this.requirePrincipal();
       const { name } = request.params;
       const tool = await this.findTool(name);
       if (!tool) {
         this.logger.warn('tool.unknown', {
           sessionId: this.sessionIdValue ?? null,
-          tokenId: this.principal.tokenId,
-          role: this.role,
+          tokenId: principal.tokenId,
+          role: principal.role,
           tool: name,
         });
         return toolError(`Tool "${name}" is not available.`);
       }
 
-      const decision = evaluateTool(this.role, tool as ToolLike);
+      const decision = evaluateTool(principal.role, tool as ToolLike);
       if (!decision.allowed) {
         this.logger.warn('tool.denied', {
           sessionId: this.sessionIdValue ?? null,
-          tokenId: this.principal.tokenId,
-          role: this.role,
+          tokenId: principal.tokenId,
+          role: principal.role,
           tool: name,
           reason: decision.reason,
         });
@@ -157,8 +190,8 @@ export class McpSession {
 
       this.logger.info('tool.call', {
         sessionId: this.sessionIdValue ?? null,
-        tokenId: this.principal.tokenId,
-        role: this.role,
+        tokenId: principal.tokenId,
+        role: principal.role,
         tool: name,
       });
       try {
@@ -168,8 +201,8 @@ export class McpSession {
         });
         this.logger.info('tool.result', {
           sessionId: this.sessionIdValue ?? null,
-          tokenId: this.principal.tokenId,
-          role: this.role,
+          tokenId: principal.tokenId,
+          role: principal.role,
           tool: name,
           isError: result.isError === true,
         });
@@ -177,8 +210,8 @@ export class McpSession {
       } catch (error) {
         this.logger.error('tool.upstream_failed', {
           sessionId: this.sessionIdValue ?? null,
-          tokenId: this.principal.tokenId,
-          role: this.role,
+          tokenId: principal.tokenId,
+          role: principal.role,
           tool: name,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -187,10 +220,12 @@ export class McpSession {
     });
 
     server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+      this.requirePrincipal();
       return await this.upstream.listResources(request.params);
     });
 
     server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+      this.requirePrincipal();
       return await this.upstream.readResource(request.params);
     });
 
@@ -220,7 +255,7 @@ export class McpSession {
         this.options.onInitialized(sessionId, this);
         this.logger.info('session.open', {
           sessionId,
-          tokenId: this.principal.tokenId,
+          tokenId: this.principalValue?.tokenId ?? null,
           role: this.role,
           upstream: this.upstream.serverVersion ?? null,
         });
@@ -236,7 +271,7 @@ export class McpSession {
     transport.onerror = (error: Error) => {
       this.logger.error('session.transport_error', {
         sessionId: this.sessionIdValue ?? null,
-        tokenId: this.principal.tokenId,
+        tokenId: this.principalValue?.tokenId ?? null,
         role: this.role,
         error: error.message,
       });
@@ -281,7 +316,7 @@ export class McpSession {
       this.options.onClosed(sessionId, this);
       this.logger.info('session.close', {
         sessionId: sessionId ?? null,
-        tokenId: this.principal.tokenId,
+        tokenId: this.principalValue?.tokenId ?? null,
         role: this.role,
       });
     }
@@ -308,28 +343,32 @@ export class McpSession {
   }
 
   private filterTools(tools: Tool[]): Tool[] {
+    const role = this.role;
+    // Unauthenticated discovery returns the complete catalog; tool calls still
+    // require a valid credential and are role-checked at execution time.
+    if (!role) return [...tools];
     const visible: Tool[] = [];
     for (const tool of tools) {
-      const decision = evaluateTool(this.role, tool as ToolLike);
+      const decision = evaluateTool(role, tool as ToolLike);
       if (decision.allowed) {
         visible.push(tool);
         continue;
       }
-      if (this.role === 'all') continue;
+      if (role === 'all') continue;
       const driftKey = `${tool.name}:${decision.reason}`;
       if (this.driftLogged.has(driftKey)) continue;
       this.driftLogged.add(driftKey);
       if (!isReviewedTool(tool.name)) {
         this.logger.warn('policy.unknown_tool_hidden', {
           sessionId: this.sessionIdValue ?? null,
-          role: this.role,
+          role,
           tool: tool.name,
           reviewedAgainst: POLICY_OPEN_DESIGN_VERSION,
         });
       } else if (decision.reason.startsWith('upstream_')) {
         this.logger.warn('policy.annotation_drift_hidden', {
           sessionId: this.sessionIdValue ?? null,
-          role: this.role,
+          role,
           tool: tool.name,
           reason: decision.reason,
         });
