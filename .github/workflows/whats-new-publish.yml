@@ -66,7 +66,6 @@ jobs:
   # No environment, no secrets. Safe to run from any ref, which is what makes
   # `dry_run` useful for previewing a copy change before it merges.
   validate:
-    if: github.event.repository.fork != true
     name: validate document
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -129,7 +128,7 @@ jobs:
   publish:
     name: publish to R2
     needs: validate
-    if: ${{ github.event.repository.fork != true && (needs.validate.outputs.publish == 'true') }}
+    if: needs.validate.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The trust boundary. Deployment-branch policy: `main` and `release/v*`. The R2

@@ -271,7 +271,7 @@ jobs:
   verify:
     name: Verify build (typecheck + tests)
     needs: metadata
-    if: ${{ github.event.repository.fork != true && (needs.metadata.outputs.run_prepublish_jobs == 'true') }}
+    if: ${{ needs.metadata.outputs.run_prepublish_jobs == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -324,7 +324,7 @@ jobs:
   build_mac:
     name: Build release mac arm64
     needs: [metadata, verify]
-    if: ${{ github.event.repository.fork != true && (needs.metadata.outputs.run_prepublish_jobs == 'true') }}
+    if: ${{ needs.metadata.outputs.run_prepublish_jobs == 'true' }}
     runs-on: macos-15
     env:
       GH_TOKEN: ${{ github.token }}
@@ -581,7 +581,7 @@ jobs:
   build_mac_intel:
     name: Build release mac intel x64
     needs: [metadata, verify]
-    if: ${{ github.event.repository.fork != true && (needs.metadata.outputs.run_prepublish_jobs == 'true') }}
+    if: ${{ needs.metadata.outputs.run_prepublish_jobs == 'true' }}
     runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
@@ -695,7 +695,7 @@ jobs:
   build_win:
     name: Build release win x64
     needs: [metadata, verify]
-    if: ${{ github.event.repository.fork != true && (needs.metadata.outputs.run_prepublish_jobs == 'true') }}
+    if: ${{ needs.metadata.outputs.run_prepublish_jobs == 'true' }}
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -931,7 +931,7 @@ jobs:
     # Linux AppImage packaging is temporarily excluded from stable releases.
     # Keep the job definition in place so the Linux lane can be re-enabled once
     # the containerized pnpm bootstrap is fixed and reviewed.
-    if: ${{ github.event.repository.fork != true && (needs.metadata.outputs.run_prepublish_jobs == 'true' && vars.ENABLE_STABLE_LINUX == 'true') }}
+    if: ${{ needs.metadata.outputs.run_prepublish_jobs == 'true' && vars.ENABLE_STABLE_LINUX == 'true' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

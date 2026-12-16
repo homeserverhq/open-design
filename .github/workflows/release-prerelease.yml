@@ -322,7 +322,7 @@ jobs:
     # for that, and they live in this job rather than a job of their own
     # precisely because nothing may depend on the dispatchers.
     needs: metadata
-    if: ${{ github.event.repository.fork != true && (needs.metadata.result == 'success') }}
+    if: ${{ github.event.repository.fork != true && always() && needs.metadata.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
