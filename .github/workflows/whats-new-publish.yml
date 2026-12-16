@@ -83,12 +83,19 @@ jobs:
         id: mode
         env:
           REPOSITORY: ${{ github.repository }}
+          REPOSITORY_FORK: ${{ github.event.repository.fork }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           if [ "$REPOSITORY" != "nexu-io/open-design" ]; then
+            if [ "${REPOSITORY_FORK:-}" = "true" ]; then
+              echo "Fork detected ($REPOSITORY); skipping What's New publication."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "fork_skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "This workflow publishes the nexu-io/open-design card only; got $REPOSITORY" >&2
             exit 1
           fi
@@ -108,6 +115,7 @@ jobs:
           echo "Mode: $([ "$publish" = "true" ] && echo 'publish' || echo 'dry run') from $REF @ ${{ github.sha }}"
 
       - name: Setup Node.js
+        if: steps.mode.outputs.fork_skip != 'true'
         uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -118,9 +126,11 @@ jobs:
       # PR gate cannot: a manual dispatch on an arbitrary ref, and any direct
       # write to main or a release branch.
       - name: Validate document against the shipping parser
+        if: steps.mode.outputs.fork_skip != 'true'
         run: npx --yes tsx@4.22.3 scripts/check-whats-new-document.ts
 
       - name: Report live vs proposed
+        if: steps.mode.outputs.fork_skip != 'true'
         env:
           WHATS_NEW_DRY_RUN: "true"
         run: python3 .github/scripts/publish_whats_new.py
