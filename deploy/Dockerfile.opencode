@@ -1,15 +1,118 @@
-# Custom OpenDesign runtime image with an embedded OpenCode CLI.
+# Fork-specific OpenDesign runtime image with an embedded OpenCode CLI.
 #
-# Keeps the stock deploy/Dockerfile untouched for upstream image builds.
+# Builds the app, daemon, and web assets from this repository (not the stock
+# GHCR OpenDesign image), then installs OpenCode and its plugin SDK dependency.
+# Keep the build/runtime stages in sync with deploy/Dockerfile when upstream
+# changes the base image layout.
+ARG NODE_IMAGE=docker.io/library/node:24-alpine
+ARG RUNTIME_IMAGE=docker.io/library/node:24-alpine
 ARG OD_VERSION=0.27.4
 ARG OPENCODE_VERSION=1.19.6
 
-FROM ghcr.io/nexu-io/od:${OD_VERSION}
+FROM ${NODE_IMAGE} AS build
 
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ARG http_proxy
+ARG https_proxy
+ARG no_proxy
+ARG NO_PROXY
+
+ENV HTTP_PROXY=${HTTP_PROXY}
+ENV HTTPS_PROXY=${HTTPS_PROXY}
+ENV http_proxy=${http_proxy}
+ENV https_proxy=${https_proxy}
+ENV no_proxy=${no_proxy}
+ENV NO_PROXY=${NO_PROXY}
+ENV CI=true
+
+RUN apk add --no-cache python3 make g++
+
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY scripts/postinstall.mjs ./scripts/
+COPY packages ./packages
+COPY tools ./tools
+COPY apps/daemon/package.json ./apps/daemon/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY e2e/package.json ./e2e/package.json
+RUN corepack enable && \
+    corepack prepare pnpm@10.33.2 --activate && \
+    pnpm install --frozen-lockfile
+
+COPY apps ./apps
+# The web type check includes tests that import bundled plugin manifests.
+COPY plugins/_official ./plugins/_official
+RUN pnpm --filter @open-design/daemon build && \
+    pnpm --filter @open-design/web build && \
+    pnpm --filter @open-design/daemon deploy --legacy --prod /app/deploy/daemon && \
+    pnpm store prune && \
+    rm -rf \
+      /root/.cache \
+      /root/.local/share/pnpm/store \
+      /app/deploy/daemon/node_modules/.cache \
+      /app/deploy/daemon/node_modules/@types \
+      /app/deploy/daemon/node_modules/.pnpm/@types+* \
+      /app/deploy/daemon/node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/deps \
+      /app/deploy/daemon/node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/src && \
+    find /app/deploy/daemon/node_modules -type d \( \
+      -name test -o \
+      -name tests -o \
+      -name "__tests__" -o \
+      -name docs -o \
+      -name doc -o \
+      -name example -o \
+      -name examples -o \
+      -name ".github" \
+    \) -prune -exec rm -rf '{}' + && \
+    find /app/deploy/daemon/node_modules -type f \( \
+      -name "*.md" -o \
+      -name "*.markdown" -o \
+      -name "*.d.ts" -o \
+      -name "*.d.cts" -o \
+      -name "*.d.mts" -o \
+      -name "*.map" -o \
+      -name "*.tsbuildinfo" -o \
+      -name "binding.gyp" \
+    \) -delete
+
+# Stage-2 assets — copied into the build stage so the runtime stage can pull
+# them via --from=build instead of reaching back into the build context.
+COPY skills ./skills
+COPY design-systems ./design-systems
+COPY craft ./craft
+COPY prompt-templates ./prompt-templates
+COPY assets ./assets
+COPY data ./data
+
+FROM ${RUNTIME_IMAGE}
+
+ARG OD_VERSION
 ARG OPENCODE_VERSION
+LABEL org.opencontainers.image.version=${OD_VERSION}
 
-USER root
+RUN apk add --no-cache tini poppler-utils bash git && \
+    addgroup -S -g 1001 open-design && \
+    adduser -S -D -H -u 1001 -G open-design open-design
 
+WORKDIR /app
+COPY --from=build --chown=open-design:open-design /app/deploy/daemon ./apps/daemon
+COPY --from=build --chown=open-design:open-design /app/apps/web/out ./apps/web/out
+COPY --from=build --chown=open-design:open-design /app/skills ./skills
+COPY --from=build --chown=open-design:open-design /app/design-systems ./design-systems
+COPY --from=build --chown=open-design:open-design /app/craft ./craft
+COPY --from=build --chown=open-design:open-design /app/prompt-templates ./prompt-templates
+COPY --from=build --chown=open-design:open-design /app/data ./data
+COPY --from=build --chown=open-design:open-design /app/assets/frames ./assets/frames
+COPY --from=build --chown=open-design:open-design /app/assets/community-pets ./assets/community-pets
+COPY --from=build --chown=open-design:open-design /app/plugins/_official ./plugins/_official
+
+RUN mkdir -p /app/.od && \
+    chown -R open-design:open-design /app
+
+# OpenCode and its plugin SDK are baked into the image so the runtime config
+# directory can stay read-only while still supporting the local event plugin
+# OpenDesign injects via OPENCODE_CONFIG_CONTENT.
 RUN npm install --global --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" && \
     mkdir -p \
       /home/open-design/.config/opencode \
@@ -21,6 +124,14 @@ RUN npm install --global --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" 
     printf 'node_modules\n' > /home/open-design/.config/opencode/.gitignore && \
     chown -R open-design:open-design /home/open-design
 
+ENV NODE_ENV=production
+ENV NODE_OPTIONS=--max-old-space-size=192
+ENV OD_BIND_HOST=0.0.0.0
+ENV OD_PORT=7456
 ENV HOME=/home/open-design
 
+EXPOSE 7456
+
 USER open-design
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "apps/daemon/dist/cli.js", "--no-open"]

@@ -39,9 +39,20 @@ export function useProjectDeleteFlow(input: {
   const [failed, setFailed] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const accountGeneration = currentWorkspaceAccountGeneration();
-  const { history, status } = useProjectShareHistoryState(target && workspaceContext ? target.id : undefined, workspaceContext, 'delete-confirmation');
-  const shareReadStatus = target && !workspaceContext ? 'error' : status;
-  const activeShareCount = history ? history.publications.filter(publication => publication.status === 'active').length : null;
+  const hasWorkspaceContext = Boolean(workspaceContext?.workspaceId?.trim() && workspaceContext?.workspaceMemberId?.trim());
+  const { history, status } = useProjectShareHistoryState(target && hasWorkspaceContext ? target.id : undefined, workspaceContext, 'delete-confirmation');
+  // A local/unbound project has no workspace identity with which to read
+  // `/share-state`; the route answers 409 there. It also cannot have an active
+  // cloud share under that missing identity, so treat it as unshared rather
+  // than blocking deletion forever. The daemon's delete route still enforces
+  // any local publication state before removing the project.
+  const localProjectWithoutWorkspace = Boolean(target && !hasWorkspaceContext);
+  const shareReadStatus = localProjectWithoutWorkspace ? 'ready' : status;
+  const activeShareCount = localProjectWithoutWorkspace
+    ? 0
+    : history
+      ? history.publications.filter(publication => publication.status === 'active').length
+      : null;
 
   const request = useCallback((project: Project) => {
     setFailed(false);
